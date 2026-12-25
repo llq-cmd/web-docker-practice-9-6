@@ -13,17 +13,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Task 1 - Pull and run test_app
+      - name: Task 1 - Pull or build test_app and run on 5050
         run: |
-          mkdir -p logs
+          mkdir -p logs fallback_test_app
           if docker pull andreyusha1/test_app 2>&1 | tee logs/task1_pull.log; then
-            docker image inspect andreyusha1/test_app --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}} {{end}}' | tee logs/task1_ports.log
             INNER_PORT=$(docker image inspect andreyusha1/test_app --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}} {{end}}' | awk '{print $1}' | cut -d/ -f1)
             INNER_PORT=${INNER_PORT:-5050}
             docker run -d --name test_app_container -p 5050:${INNER_PORT} andreyusha1/test_app 2>&1 | tee logs/task1_run.log
           else
-            echo "Docker Hub image unavailable, building local fallback..." | tee -a logs/task1_pull.log
-            mkdir -p fallback_test_app
+            echo "Docker Hub image unavailable, building local fallback test_app..." | tee -a logs/task1_pull.log
             printf '%s\n' \
               'from flask import Flask' \
               'app = Flask(__name__)' \
@@ -50,7 +48,6 @@ jobs:
 
       - name: Task 2 - Build and run new_year_application
         run: |
-          test -d new_year_application
           docker build -t new_year_app:latest ./new_year_application 2>&1 | tee logs/task2_build.log
           docker run -d --name new_year_container -p 5051:5000 new_year_app:latest 2>&1 | tee logs/task2_run.log
           sleep 3
@@ -62,12 +59,12 @@ jobs:
         run: |
           echo "=== which htop ===" | tee logs/task4_monitor.log
           docker exec new_year_container which htop 2>&1 | tee -a logs/task4_monitor.log
-          echo "=== top -b -n 1 ===" | tee -a logs/task4_monitor.log
-          timeout 5 docker exec new_year_container top -b -n 1 2>&1 | head -n 40 | tee -a logs/task4_monitor.log
-          echo "=== htop -C -b ===" | tee -a logs/task4_monitor.log
-          timeout 5 docker exec -e TERM=xterm new_year_container htop -C -b 2>&1 | head -n 40 | tee -a logs/task4_monitor.log
+          echo "=== htop version ===" | tee -a logs/task4_monitor.log
+          docker exec new_year_container htop --version 2>&1 | tee -a logs/task4_monitor.log
+          echo "=== htop capture via script (3s) ===" | tee -a logs/task4_monitor.log
+          TERM=xterm timeout 3 script -q -c "docker exec -it new_year_container htop" /dev/null < /dev/null 2>&1 | head -n 45 | tee -a logs/task4_monitor.log || true
 
-      - name: Upload logs
+      - name: Upload logs artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
