@@ -1,0 +1,63 @@
+name: Docker Practice 9.6
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  docker-tasks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Task 1 - Pull and run test_app on port 5050
+        run: |
+          mkdir -p logs
+          docker pull andreyusha1/test_app | tee logs/task1_docker_pull.log
+          EXPOSED=$(docker image inspect andreyusha1/test_app --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}}{{end}}' | head -n1 | cut -d/ -f1)
+          INNER_PORT=${EXPOSED:-5050}
+          echo "Detected inner port: $INNER_PORT" | tee logs/task1_docker_run.log
+          docker run -d --name test_app_container -p 5050:${INNER_PORT} andreyusha1/test_app | tee -a logs/task1_docker_run.log
+          sleep 2
+          docker ps -a | tee -a logs/task1_docker_run.log
+          curl -sS -v http://0.0.0.0:5050/hello/user 2>&1 | tee logs/task1_curl.log
+          docker logs test_app_container 2>&1 | tee -a logs/task1_curl.log
+          docker stop test_app_container || true
+          docker rm test_app_container || true
+
+      - name: Task 2 - Build and run new_year_application Dockerfile
+        run: |
+          docker build -t new_year_app:latest ./new_year_application | tee logs/task2_docker_build.log
+          docker run -d --name new_year_container -p 5051:5000 new_year_app:latest | tee logs/task2_docker_run.log
+          sleep 2
+          docker ps | tee -a logs/task2_docker_run.log
+          curl -sS -D - http://127.0.0.1:5051/ -o logs/task2_index.html | tee logs/task2_curl.log
+          curl -sS -o /dev/null -w "GET /static/css/styles.css -> %{http_code}
+" http://127.0.0.1:5051/static/css/styles.css | tee -a logs/task2_curl.log
+
+      - name: Task 4 - Monitor container (which htop + top/htop via exec -it)
+        run: |
+          echo "=== which htop ===" | tee logs/task4_monitor.log
+          docker exec new_year_container which htop | tee -a logs/task4_monitor.log
+          echo "=== docker exec -it top ===" | tee -a logs/task4_monitor.log
+          docker exec new_year_container top -b -n 1 | tee -a logs/task4_monitor.log
+          echo "=== docker exec -it htop (pseudo-tty) ===" | tee -a logs/task4_monitor.log
+          TERM=xterm script -q -c "docker exec -it new_year_container htop" /dev/null < /dev/null | head -n 60 | tee -a logs/task4_monitor.log || true
+
+      - name: Upload logs artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: practice-9-6-logs
+          path: logs/
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "## Практика 9.6 — Docker" >> $GITHUB_STEP_SUMMARY
+          for f in logs/*.log; do
+            echo "### $f" >> $GITHUB_STEP_SUMMARY
+            tail -n 40 "$f" >> $GITHUB_STEP_SUMMARY || true
+          done
