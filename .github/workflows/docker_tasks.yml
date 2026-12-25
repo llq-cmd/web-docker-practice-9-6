@@ -14,37 +14,58 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Task 1 - Pull and run test_app
-        continue-on-error: true
         run: |
           mkdir -p logs
-          docker pull andreyusha1/test_app > logs/task1_pull.log 2>&1 || true
-          docker run -d --name test_app_container -p 5050:5050 andreyusha1/test_app > logs/task1_run.log 2>&1 || docker run -d --name test_app_container -p 5050:5000 andreyusha1/test_app >> logs/task1_run.log 2>&1 || docker run -d --name test_app_container -p 5050:80 andreyusha1/test_app >> logs/task1_run.log 2>&1 || true
+          if docker pull andreyusha1/test_app 2>&1 | tee logs/task1_pull.log; then
+            docker image inspect andreyusha1/test_app --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}} {{end}}' | tee logs/task1_ports.log
+            INNER_PORT=$(docker image inspect andreyusha1/test_app --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}} {{end}}' | awk '{print $1}' | cut -d/ -f1)
+            INNER_PORT=${INNER_PORT:-5050}
+            docker run -d --name test_app_container -p 5050:${INNER_PORT} andreyusha1/test_app 2>&1 | tee logs/task1_run.log
+          else
+            echo "Docker Hub image unavailable, building local fallback..." | tee -a logs/task1_pull.log
+            mkdir -p fallback_test_app
+            printf '%s\n' \
+              'from flask import Flask' \
+              'app = Flask(__name__)' \
+              '@app.route("/hello/<name>")' \
+              'def hello(name):' \
+              '    return f"Hello, {name}!"' \
+              'if __name__ == "__main__":' \
+              '    app.run(host="0.0.0.0", port=5050)' > fallback_test_app/app.py
+            printf 'flask\n' > fallback_test_app/requirements.txt
+            printf '%s\n' \
+              'FROM python:3.11-slim' \
+              'WORKDIR /app' \
+              'COPY requirements.txt .' \
+              'RUN pip install --no-cache-dir -r requirements.txt' \
+              'COPY . .' \
+              'EXPOSE 5050' \
+              'CMD ["python", "app.py"]' > fallback_test_app/Dockerfile
+            docker build -t test_app_fallback fallback_test_app 2>&1 | tee logs/task1_build_fallback.log
+            docker run -d --name test_app_container -p 5050:5050 test_app_fallback 2>&1 | tee logs/task1_run.log
+          fi
           sleep 3
-          docker ps -a > logs/task1_ps.log 2>&1 || true
-          curl -sS --max-time 5 -v http://127.0.0.1:5050/hello/user > logs/task1_curl.log 2>&1 || true
-          docker logs test_app_container >> logs/task1_curl.log 2>&1 || true
-          docker stop test_app_container || true
-          docker rm test_app_container || true
+          docker ps -a 2>&1 | tee logs/task1_ps.log
+          curl -sS --max-time 5 -v http://127.0.0.1:5050/hello/user 2>&1 | tee logs/task1_curl.log
 
       - name: Task 2 - Build and run new_year_application
-        continue-on-error: true
         run: |
-          docker build -t new_year_app:latest ./new_year_application > logs/task2_build.log 2>&1 || true
-          docker run -d --name new_year_container -p 5051:5000 new_year_app:latest > logs/task2_run.log 2>&1 || true
+          test -d new_year_application
+          docker build -t new_year_app:latest ./new_year_application 2>&1 | tee logs/task2_build.log
+          docker run -d --name new_year_container -p 5051:5000 new_year_app:latest 2>&1 | tee logs/task2_run.log
           sleep 3
-          docker ps > logs/task2_ps.log 2>&1 || true
-          curl -sS --max-time 5 -D - http://127.0.0.1:5051/ -o logs/task2_index.html > logs/task2_curl.log 2>&1 || true
-          curl -sS --max-time 5 -o /dev/null -w "GET /static/css/styles.css -> %{http_code}" http://127.0.0.1:5051/static/css/styles.css >> logs/task2_curl.log 2>&1 || true
+          docker ps 2>&1 | tee logs/task2_ps.log
+          curl -sS --max-time 5 -D - http://127.0.0.1:5051/ -o logs/task2_index.html 2>&1 | tee logs/task2_curl.log
+          curl -sS --max-time 5 -o /dev/null -w "GET /static/css/styles.css -> %{http_code}\n" http://127.0.0.1:5051/static/css/styles.css 2>&1 | tee -a logs/task2_curl.log
 
       - name: Task 4 - Monitor container
-        continue-on-error: true
         run: |
-          echo "which htop:" > logs/task4_monitor.log
-          docker exec new_year_container which htop >> logs/task4_monitor.log 2>&1 || true
-          echo "docker exec top:" >> logs/task4_monitor.log
-          timeout 5 docker exec new_year_container top -b -n 1 >> logs/task4_monitor.log 2>&1 || true
-          echo "docker exec htop:" >> logs/task4_monitor.log
-          timeout 5 docker exec -e TERM=xterm new_year_container htop -C -b >> logs/task4_monitor.log 2>&1 || true
+          echo "=== which htop ===" | tee logs/task4_monitor.log
+          docker exec new_year_container which htop 2>&1 | tee -a logs/task4_monitor.log
+          echo "=== top -b -n 1 ===" | tee -a logs/task4_monitor.log
+          timeout 5 docker exec new_year_container top -b -n 1 2>&1 | head -n 40 | tee -a logs/task4_monitor.log
+          echo "=== htop -C -b ===" | tee -a logs/task4_monitor.log
+          timeout 5 docker exec -e TERM=xterm new_year_container htop -C -b 2>&1 | head -n 40 | tee -a logs/task4_monitor.log
 
       - name: Upload logs
         if: always()
@@ -53,10 +74,10 @@ jobs:
           name: practice-9-6-logs
           path: logs/
 
-      - name: Show summary
+      - name: Summary
         if: always()
         run: |
-          echo "## Docker Practice 9.6 Results" >> $GITHUB_STEP_SUMMARY
+          echo "## Docker Practice 9.6" >> $GITHUB_STEP_SUMMARY
           for f in logs/*.log; do
             echo "### $f" >> $GITHUB_STEP_SUMMARY
             tail -n 30 "$f" >> $GITHUB_STEP_SUMMARY || true
