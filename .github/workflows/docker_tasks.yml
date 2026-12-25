@@ -15,12 +15,15 @@ jobs:
 
       - name: Task 1 - Pull or build test_app and run on 5050
         run: |
+          set -o pipefail
           mkdir -p logs fallback_test_app
-          if docker pull andreyusha1/test_app 2>&1 | tee logs/task1_pull.log; then
+          if docker pull andreyusha1/test_app > logs/task1_pull.log 2>&1; then
+            cat logs/task1_pull.log
             INNER_PORT=$(docker image inspect andreyusha1/test_app --format '{{range $p, $conf := .Config.ExposedPorts}}{{$p}} {{end}}' | awk '{print $1}' | cut -d/ -f1)
             INNER_PORT=${INNER_PORT:-5050}
             docker run -d --name test_app_container -p 5050:${INNER_PORT} andreyusha1/test_app 2>&1 | tee logs/task1_run.log
           else
+            cat logs/task1_pull.log
             echo "Docker Hub image unavailable, building local fallback test_app..." | tee -a logs/task1_pull.log
             printf '%s\n' \
               'from flask import Flask' \
